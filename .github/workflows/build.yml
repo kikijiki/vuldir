@@ -9,7 +9,7 @@ jobs:
     env:
       CMAKE_VERSION: 4.3.4
       NINJA_VERSION: 1.13.2
-      LLVM_VERSION: 20.1.8
+      LLVM_VERSION: 22.1.6
       VULKAN_VERSION: 1.4.309.0
     strategy:
       fail-fast: false
@@ -53,36 +53,47 @@ jobs:
             window: xcb
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Get dependencies (Windows)
         if: ${{ matrix.target != 'self-hosted' && runner.os == 'Windows' }}
         timeout-minutes: 10
         shell: cmake -P {0}
         run: |
+          function(download_checked url dst)
+            file(DOWNLOAD "${url}" "${dst}" STATUS status)
+            list(GET status 0 status_code)
+            if(NOT status_code EQUAL 0)
+              message(FATAL_ERROR "Failed downloading ${url}: ${status}")
+            endif()
+          endfunction()
+
           message(STATUS "Get CMAKE")
-          file(DOWNLOAD "https://github.com/Kitware/CMake/releases/download/v$ENV{CMAKE_VERSION}/cmake-$ENV{CMAKE_VERSION}-windows-x86_64.zip" ./cmake.zip)
-          execute_process(COMMAND ${CMAKE_COMMAND} -E tar xvf ./cmake.zip)
+          download_checked("https://github.com/Kitware/CMake/releases/download/v$ENV{CMAKE_VERSION}/cmake-$ENV{CMAKE_VERSION}-windows-x86_64.zip" ./cmake.zip)
+          execute_process(COMMAND ${CMAKE_COMMAND} -E tar xvf ./cmake.zip COMMAND_ERROR_IS_FATAL ANY)
           set(cmake_dir "cmake-$ENV{CMAKE_VERSION}-windows-x86_64/bin")
           file(TO_CMAKE_PATH "$ENV{GITHUB_WORKSPACE}/${cmake_dir}" cmake_dir)
 
           message(STATUS "Get NINJA")
-          file(DOWNLOAD "https://github.com/ninja-build/ninja/releases/download/v$ENV{NINJA_VERSION}/ninja-win.zip" ./ninja.zip)
-          execute_process(COMMAND ${CMAKE_COMMAND} -E tar xvf ./ninja.zip)
+          download_checked("https://github.com/ninja-build/ninja/releases/download/v$ENV{NINJA_VERSION}/ninja-win.zip" ./ninja.zip)
+          execute_process(COMMAND ${CMAKE_COMMAND} -E tar xvf ./ninja.zip COMMAND_ERROR_IS_FATAL ANY)
 
           message(STATUS "Get LLVM")
-          file(DOWNLOAD "https://github.com/llvm/llvm-project/releases/download/llvmorg-$ENV{LLVM_VERSION}/LLVM-$ENV{LLVM_VERSION}-win64.exe" ./llvm.exe)
-          execute_process(COMMAND cmd /c start "" /WAIT ./llvm.exe /S)
+          download_checked("https://github.com/llvm/llvm-project/releases/download/llvmorg-$ENV{LLVM_VERSION}/LLVM-$ENV{LLVM_VERSION}-win64.exe" ./llvm.exe)
+          execute_process(COMMAND cmd /c start "" /WAIT ./llvm.exe /S /D=C:\\LLVM COMMAND_ERROR_IS_FATAL ANY)
+          if(NOT EXISTS "C:/LLVM/bin/clang++.exe")
+            message(FATAL_ERROR "LLVM installation not found at C:/LLVM/bin/clang++.exe")
+          endif()
 
           if("${{ matrix.api }}" STREQUAL "vk")
             message(STATUS "Get VKSDK")
-            file(DOWNLOAD "https://sdk.lunarg.com/sdk/download/$ENV{VULKAN_VERSION}/windows/VulkanSDK-$ENV{VULKAN_VERSION}-Installer.exe" ./vksdk.exe)
-            execute_process(COMMAND cmd /c start "" /WAIT ./vksdk.exe --accept-licenses --confirm-command --root C:\\VulkanSDK\\$ENV{VULKAN_VERSION} install)
-            file(APPEND "$ENV{GITHUB_ENV}" "VULKAN_SDK=C:\\VulkanSDK\\$ENV{VULKAN_VERSION}")
-            file(APPEND "$ENV{GITHUB_PATH}" "C:\\VulkanSDK\\$ENV{VULKAN_VERSION}\\bin")
+            download_checked("https://sdk.lunarg.com/sdk/download/$ENV{VULKAN_VERSION}/windows/VulkanSDK-$ENV{VULKAN_VERSION}-Installer.exe" ./vksdk.exe)
+            execute_process(COMMAND cmd /c start "" /WAIT ./vksdk.exe --accept-licenses --confirm-command --root C:\\VulkanSDK\\$ENV{VULKAN_VERSION} install COMMAND_ERROR_IS_FATAL ANY)
+            file(APPEND "$ENV{GITHUB_ENV}" "VULKAN_SDK=C:\\VulkanSDK\\$ENV{VULKAN_VERSION}\n")
+            file(APPEND "$ENV{GITHUB_PATH}" "C:\\VulkanSDK\\$ENV{VULKAN_VERSION}\\bin\n")
           endif()
 
-          file(APPEND "$ENV{GITHUB_PATH}" "$ENV{GITHUB_WORKSPACE};${cmake_dir};$ENV{GITHUB_WORKSPACE};C:\\Program Files\\LLVM\\bin")
+          file(APPEND "$ENV{GITHUB_PATH}" "$ENV{GITHUB_WORKSPACE}\n${cmake_dir}\nC:\\LLVM\\bin\n")
 
       - name: Get dependencies (Linux)
         if: ${{ matrix.target != 'self-hosted' && runner.os == 'Linux' }}
@@ -91,18 +102,29 @@ jobs:
           UBUNTU_CODENAME=$(lsb_release -cs)
           LLVM_MAJOR=$(echo "$LLVM_VERSION" | cut -d. -f1)
 
-          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc
-          wget -qO- https://packages.lunarg.com/lunarg-signing-key-pub.asc | sudo tee /etc/apt/trusted.gpg.d/lunarg.asc
+          sudo apt-get update
+          if ! apt-cache show "clang-${LLVM_MAJOR}" >/dev/null 2>&1; then
+            wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+            sudo add-apt-repository -y "deb http://apt.llvm.org/${UBUNTU_CODENAME}/ llvm-toolchain-${UBUNTU_CODENAME}-${LLVM_MAJOR} main"
+            sudo apt-get update
+          fi
 
-          sudo wget -qO "/etc/apt/sources.list.d/lunarg-vulkan-${UBUNTU_CODENAME}.list" "http://packages.lunarg.com/vulkan/lunarg-vulkan-${UBUNTU_CODENAME}.list"
-          sudo add-apt-repository "deb http://apt.llvm.org/${UBUNTU_CODENAME}/ llvm-toolchain-${UBUNTU_CODENAME}-${LLVM_MAJOR} main"
-
-          sudo apt update
-          sudo apt install cmake ninja-build vulkan-sdk \
+          sudo apt-get install -y cmake ninja-build pkg-config xz-utils \
             mesa-vulkan-drivers weston xvfb xauth libdbus-1-dev \
             libwayland-dev wayland-protocols libxkbcommon-dev \
             libxcb1-dev libxcb-ewmh-dev libxcb-icccm4-dev libxcb-keysyms1-dev \
-            "clang-${LLVM_MAJOR}" "clangd-${LLVM_MAJOR}" "clang-tidy-${LLVM_MAJOR}" "clang-format-${LLVM_MAJOR}" "clang-tools-${LLVM_MAJOR}"
+            "clang-${LLVM_MAJOR}" "clang-tidy-${LLVM_MAJOR}" "clang-format-${LLVM_MAJOR}" "clang-tools-${LLVM_MAJOR}"
+
+          VULKAN_SDK_ROOT="${RUNNER_TEMP}/vulkan-sdk"
+          mkdir -p "${VULKAN_SDK_ROOT}"
+          curl -fsSL "https://sdk.lunarg.com/sdk/download/${VULKAN_VERSION}/linux/vulkansdk-linux-x86_64-${VULKAN_VERSION}.tar.xz" \
+            | tar -xJ -C "${VULKAN_SDK_ROOT}"
+          VULKAN_SDK="${VULKAN_SDK_ROOT}/${VULKAN_VERSION}/x86_64"
+          test -x "${VULKAN_SDK}/bin/dxc"
+          echo "VULKAN_SDK=${VULKAN_SDK}" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=${VULKAN_SDK}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" >> "$GITHUB_ENV"
+          echo "VK_ADD_LAYER_PATH=${VULKAN_SDK}/share/vulkan/explicit_layer.d" >> "$GITHUB_ENV"
+          echo "${VULKAN_SDK}/bin" >> "$GITHUB_PATH"
 
           sudo update-alternatives --install /usr/bin/clang++ clang++ "/usr/bin/clang++-$LLVM_MAJOR" 60
           sudo update-alternatives --install /usr/bin/clang clang "/usr/bin/clang-$LLVM_MAJOR" 60
