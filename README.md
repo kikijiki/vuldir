@@ -57,6 +57,8 @@ swapchain. It is a debugging UI, not a GPU RmlUi renderer.
 
 ## Architecture
 
+![Rendering architecture](docs/images/architecture-layers.png)
+
 A common resource and command API has Vulkan and DX12 backends. Pipelines share
 the bindless shader layout in
 [`Layout.hlsli`](src/shaders/vuldir/Layout.hlsli). Device-owned descriptor heaps,

@@ -4,6 +4,8 @@ Vuldir exposes one rendering API over Vulkan 1.3 and DirectX 12. Public
 objects describe resources, views, pipelines, command recording, and
 synchronization; backend files translate them to Vulkan or DX12 objects.
 
+![Rendering architecture](images/architecture-layers.png)
+
 ## Object ownership
 
 `Device` owns the physical/logical device, three queues (Graphics, Compute,
@@ -18,6 +20,8 @@ in parallel. Shared queues, descriptors, memory pools, and device statistics
 are synchronized internally.
 
 ## Command recording and submission
+
+![Frame execution and resource states](images/frame-command-flow.png)
 
 Command buffers follow `Ready -> Recording -> Closed -> Ready`. Barriers update
 recording-local virtual resource states, so resetting or abandoning a recording
@@ -36,6 +40,8 @@ presentation on the graphics queue and uses per-frame/per-image fences. Queue
 operations are serialized by `Device` in both backends.
 
 ## Bindless descriptor model
+
+![Bindless descriptors](images/bindless-descriptors.png)
 
 All shaders share the declarations in
 [`Layout.hlsli`](src/shaders/vuldir/Layout.hlsli). A 16-byte push-constant/root-
